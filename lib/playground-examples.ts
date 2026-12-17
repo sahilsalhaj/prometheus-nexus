@@ -1,5 +1,6 @@
 export const defaultModel = "gemma-4-e2b";
 export const defaultPrompt = "Explain what an inference API is in one sentence.";
+export const prometheusBaseUrl = "https://prometheus.tail01fcae.ts.net/v1";
 
 export type PlaygroundConfig = { model: string; prompt: string; system: string; stream: boolean };
 
@@ -19,7 +20,7 @@ export function pythonExample(config: PlaygroundConfig) {
 from openai import OpenAI
 
 client = OpenAI(
-    base_url=os.environ["PROMETHEUS_BASE_URL"],
+    base_url=${JSON.stringify(prometheusBaseUrl)},
     api_key=os.environ["PROMETHEUS_API_KEY"],
 )
 
@@ -45,7 +46,7 @@ const langChainModel = `from langchain_openai import ChatOpenAI
 
 model = ChatOpenAI(
     model=os.getenv("PROMETHEUS_MODEL", "${defaultModel}"),
-    base_url=os.environ["PROMETHEUS_BASE_URL"],
+    base_url=${JSON.stringify(prometheusBaseUrl)},
     api_key=os.environ["PROMETHEUS_API_KEY"],
     use_responses_api=False,
 )`;

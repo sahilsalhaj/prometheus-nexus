@@ -3,8 +3,8 @@
 import { useEffect, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { Activity, BarChart3, Boxes, CalendarDays, Clock3, Cpu, Gauge, HardDrive, Layers3, MemoryStick, Network, Radio, Server, Thermometer, Timer, type LucideIcon } from "lucide-react";
 import { bytes, modelName, number, serviceReadiness, unit, uptime } from "@/lib/client";
-import { MODELS, type Group, type Health, type List, type Metric, type Models, type Status, type Storage, type Telemetry, type Usage } from "@/lib/contract";
-import { healthEvents, requestEvents, useLive, useResource, useTelemetry } from "./live";
+import { MODELS, type Group, type Health, type List, type Metric, type Models, type QueueCounts, type Status, type Storage, type Telemetry, type Usage } from "@/lib/contract";
+import { healthEvents, requestEvents, useLive, useLiveQueue, useResource, useTelemetry } from "./live";
 import { Empty, Feedback, Skeleton } from "./ui";
 import { RecentActivity } from "./activity";
 import { Chart } from "./chart";
@@ -235,6 +235,17 @@ function Analytics({ history }: { history?: Metric[] }) {
   </section>;
 }
 
+function RequestsCard({ sampledQueue }: { sampledQueue?: QueueCounts }) {
+  const liveQueue = useLiveQueue();
+  const queue = liveQueue ?? sampledQueue;
+  const running = liveQueue?.running ?? sampledQueue?.running;
+  const slots = liveQueue?.running != null ? liveQueue.slots : sampledQueue?.slots;
+  const capacity = queue?.capacity == null ? "Queue capacity unavailable" : `Queue capacity · ${number(queue.capacity)}`;
+  const value = running != null ? `${number(running)} running` : queue?.active != null ? `${number(queue.active)} active` : "Awaiting counts";
+  const detail = queue && running == null ? "Running count requires a gateway update" : slots == null ? capacity : `${number(slots)} inference ${slots === 1 ? "slot" : "slots"} · ${capacity}`;
+  return <MetricCard icon={<Activity size={19} />} label="Requests" tone="blue" value={value} aside={<span className="metric-aside">{number(queue?.waiting)} queued</span>} level={queue?.waiting ?? null} levelMax={queue?.capacity ?? 0} detail={detail} />;
+}
+
 export function Overview() {
   const telemetry = useTelemetry();
   const analysis = useOverviewAnalysis(telemetry);
@@ -243,7 +254,6 @@ export function Overview() {
   const history = useResource<List<Metric>>("admin/metrics/history?limit=120", ["poll", "sample"], 1000);
   const { state } = useLive();
   const liveLabel = state === "live" ? "Live stream" : state === "polling" ? "Polling fallback" : "Connecting";
-  const queue = telemetry.data?.queue;
   const host = telemetry.data?.host;
   const cpuReading = host?.inference_cpu_saturation_percent;
   const cpu = cpuReading != null && Number.isFinite(cpuReading) ? Math.max(2, cpuReading) : null;
@@ -254,7 +264,7 @@ export function Overview() {
     <OverviewHero telemetry={telemetry} analysis={analysis} operational={checks.every(check => check.value === true)} />
     <div className="metrics-grid" aria-label="Server at a glance">
       <MetricCard icon={<Boxes size={19} />} label="Active model" value={modelName(models.data?.active_model)} detail={models.error ? "Last known state or unavailable" : models.data?.inference_ready ? "Ready for inference" : models.data ? "Inference pending" : "Waiting for model inventory"} />
-      <MetricCard icon={<Activity size={19} />} label="Requests" tone="blue" value={`${number(queue?.active)} active`} aside={<span className="metric-aside">{number(queue?.waiting)} queued</span>} level={queue?.waiting ?? null} levelMax={queue?.capacity ?? 0} detail={queue?.capacity == null ? "Queue capacity unavailable" : `Queue capacity · ${number(queue.capacity)}`} />
+      <RequestsCard sampledQueue={telemetry.data?.queue} />
       <MetricCard icon={<MemoryStick size={19} />} label="Inference memory" tone="mint" value={memory == null ? unit(memoryShare, "%", 1) : bytes(memory)} level={memoryShare} detail={memoryShare == null ? "Resident memory" : memory == null ? "Share of system RAM" : `${unit(memoryShare, "%", 1)} of system RAM`} />
       <MetricCard icon={<Cpu size={19} />} label="CPU utilization" tone="pink" value={unit(cpu, "%", 1)} level={cpu ?? null} detail="Inference share of CPU capacity" />
     </div>

@@ -5,7 +5,7 @@ export const MODELS: Record<ModelId, string> = {
   "gemma-4-e4b": "Gemma 4 E4B",
 };
 export const EVENTS = [
-  "request_started", "request_completed", "request_failed", "request_cancelled",
+  "request_started", "request_completed", "request_failed", "request_cancelled", "queue_changed",
   "model_loading", "model_loaded", "model_unloaded", "health_changed",
   "key_created", "key_revoked", "operation_updated", "resync",
 ] as const;
@@ -14,11 +14,28 @@ export type LiveEvent = typeof EVENTS[number] | "refresh" | "poll" | "sample" | 
 export interface Health { status: string }
 export interface Status {
   status: string; backend_available: boolean; backend_reachable: boolean; active_model: ModelId | null;
-  inference_ready: boolean; active_requests: number; queued_requests: number; queue_full: boolean;
+  inference_ready: boolean; active_requests: number; running_requests?: number; queued_requests: number;
+  inference_slots?: number | null; queue_full: boolean;
 }
 export interface Storage {
   total_bytes?: Reading; used_bytes?: Reading; available_bytes?: Reading; free_bytes?: Reading; percent?: Reading;
 }
+export interface QueueCounts { active: number; running?: number; waiting: number; capacity: number; slots?: number | null }
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function parseQueueCounts(data: string): QueueCounts | undefined {
+  try {
+    const { active, running, waiting, capacity, slots } = JSON.parse(data) ?? {};
+    if (isCount(active) && isCount(waiting) && isCount(capacity) &&
+        (running === undefined || isCount(running)) && (slots == null || (isCount(slots) && slots > 0))) {
+      return { active, running, waiting, capacity, slots };
+    }
+  } catch { return undefined; }
+}
+
 interface InferenceReadings {
   inference_cpu_percent_raw?: Reading;
   inference_cpu_saturation_percent?: Reading;
@@ -38,7 +55,7 @@ export interface Telemetry {
     api_running: boolean; llama_reachable: boolean; llama_healthy: boolean;
     model_loaded: boolean; inference_ready: boolean; queue_available: boolean;
   };
-  queue: { active: number; waiting: number; capacity: number; full: boolean };
+  queue: QueueCounts & { full: boolean };
   analytics_dropped: number;
 }
 export interface Model { id: ModelId; enabled: boolean; state: string; loading: boolean; unloading: boolean; failed: boolean }

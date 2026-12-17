@@ -1,15 +1,17 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, message } from "@/lib/client";
-import { EVENTS, type LiveEvent, type Telemetry } from "@/lib/contract";
+import { EVENTS, parseQueueCounts, type LiveEvent, type QueueCounts, type Telemetry } from "@/lib/contract";
 
 type Subscriber = (event: LiveEvent) => void;
 const LiveContext = createContext({ state: "connecting", emit: (_event: LiveEvent) => {}, subscribe: (_fn: Subscriber) => () => {} });
+const LiveQueueContext = createContext<QueueCounts | undefined>(undefined);
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const listeners = useRef(new Set<Subscriber>());
   const [state, setState] = useState("connecting");
+  const [queue, setQueue] = useState<QueueCounts>();
   const emit = useCallback((event: LiveEvent) => listeners.current.forEach(fn => fn(event)), []);
   const subscribe = useCallback((fn: Subscriber) => {
     listeners.current.add(fn);
@@ -17,31 +19,50 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let socket: EventSource;
+    let socket: EventSource | undefined;
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     let connected = false;
     let failures = false;
+
+    function reconnect(source: EventSource, resync = false) {
+      if (socket !== source) return;
+      socket = undefined;
+      source.close();
+      failures = true;
+      setQueue(undefined);
+      setState("polling");
+      if (resync) emit("resync");
+      const delay = resync ? 0 : Math.min(60_000, 2000 * 2 ** Math.min(attempts++, 5)) + Math.random() * 750;
+      timer = setTimeout(connect, delay);
+    }
+
     function connect() {
-      socket = new EventSource("/api/prometheus/admin/events");
-      socket.onopen = () => {
+      const source = new EventSource("/api/prometheus/admin/events");
+      socket = source;
+      source.onopen = () => {
+        if (socket !== source) return;
         const refresh = connected || failures;
         connected = true;
         attempts = 0;
         setState("live");
         if (refresh) emit("reconnected");
       };
-      for (const name of EVENTS) socket.addEventListener(name, () => emit(name));
-      socket.onerror = () => {
-        socket.close();
-        failures = true;
-        setState("polling");
-        const delay = Math.min(60_000, 2000 * 2 ** Math.min(attempts++, 5));
-        timer = setTimeout(connect, delay + Math.random() * 750);
-      };
+      for (const name of EVENTS) source.addEventListener(name, event => {
+        if (socket !== source) return;
+        if (name === "queue_changed") {
+          const counts = parseQueueCounts((event as MessageEvent<string>).data);
+          if (counts) {
+            setQueue(counts);
+            emit(name);
+          }
+        } else if (name === "resync") reconnect(source, true);
+        else emit(name);
+      });
+      source.onerror = () => reconnect(source);
     }
     connect();
-    return () => { socket.close(); clearTimeout(timer); };
+    return () => { socket?.close(); socket = undefined; clearTimeout(timer); };
   }, [emit]);
 
   useEffect(() => {
@@ -51,9 +72,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [emit, state]);
 
-  return <LiveContext.Provider value={{ state, emit, subscribe }}>{children}</LiveContext.Provider>;
+  const live = useMemo(() => ({ state, emit, subscribe }), [state, emit, subscribe]);
+  return <LiveContext.Provider value={live}><LiveQueueContext.Provider value={queue}>{children}</LiveQueueContext.Provider></LiveContext.Provider>;
 }
 export const useLive = () => useContext(LiveContext);
+export const useLiveQueue = () => useContext(LiveQueueContext);
 
 type Resource<T> = { data?: T; error?: string; pending: boolean; updated?: number; reload: () => void };
 export function useResource<T>(path: string | null, events: readonly LiveEvent[] = [], delay = 350, loader?: (path: string, signal: AbortSignal) => Promise<T>): Resource<T> {

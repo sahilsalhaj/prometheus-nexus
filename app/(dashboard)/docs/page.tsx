@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { PythonSnippet } from "@/components/python-snippet";
-import { advancedExamples, defaultModel, defaultPrompt, pythonExample } from "@/lib/playground-examples";
+import { advancedExamples, defaultModel, defaultPrompt, prometheusBaseUrl, pythonExample } from "@/lib/playground-examples";
 import { sessionExpiry } from "@/lib/server/session";
 
 export const metadata = { title: "Docs" };
@@ -55,7 +55,7 @@ export default async function DocsPage() {
         <a href="#models">Available models</a><a href="#parameters">API parameters</a><a href="#errors">Error responses</a>
       </nav>
       <div className="docs-content">
-        <section id="getting-started"><h2>SDK setup</h2><p>Install the OpenAI Python SDK with <code>python -m pip install -U openai</code>. Set <code>PROMETHEUS_BASE_URL</code> to the gateway URL ending in <code>/v1</code> and <code>PROMETHEUS_API_KEY</code> to your inference key. Choose a model in Playground to generate Python for that request.</p></section>
+        <section id="getting-started"><h2>SDK setup</h2><p>Install the OpenAI Python SDK with <code>python -m pip install -U openai</code> and set <code>PROMETHEUS_API_KEY</code> to your inference key. The examples connect to <code>{prometheusBaseUrl}</code>. Choose a model in Playground to generate Python for that request.</p></section>
         <section id="authentication"><h2>Authentication</h2><p>Send <code>Authorization: Bearer &lt;inference-key&gt;</code>. The SDK sends this header when you pass <code>api_key</code>. Create an inference key in <Link href="/api-keys">API Keys</Link>.</p></section>
         {basics.map(({ id, label, stream }) => <section id={id} key={id}>
           <div className="docs-section-head"><h2>{label}</h2><Link className="button secondary" href={stream ? "/playground?stream=1" : "/playground"}>Try in Playground <ArrowUpRight size={14} /></Link></div>
@@ -63,7 +63,7 @@ export default async function DocsPage() {
             <p>Call <code>POST /v1/chat/completions</code>. The response contains a single choice and reports token usage where available.</p>}
           <PythonSnippet code={pythonExample({ model: defaultModel, prompt: defaultPrompt, system: "", stream })} />
         </section>)}
-        <section id="advanced"><h2>Advanced examples</h2><p>Install the packages with <code>python -m pip install -U langchain langchain-openai</code> and use the same gateway URL and inference key. Set <code>PROMETHEUS_MODEL</code> to select another available model. Tool examples require an enabled model and router template with tool support.</p>
+        <section id="advanced"><h2>Advanced examples</h2><p>Install the packages with <code>python -m pip install -U langchain langchain-openai</code> and use the same inference key. Set <code>PROMETHEUS_MODEL</code> to select another available model. Tool examples require an enabled model and router template with tool support.</p>
           {advancedExamples.map(example => <section id={example.id} key={example.id}>
             <h3>{example.label}</h3><p>{example.description}</p>
             <PythonSnippet code={example.code} />

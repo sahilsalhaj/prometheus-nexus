@@ -7,11 +7,15 @@ import { MODELS, type Activity, type List } from "@/lib/contract";
 import { requestEvents, useResource } from "./live";
 import { Badge, Dialog, Empty, Feedback, Skeleton } from "./ui";
 
+const activeEvents = [...requestEvents, "request_started", "queue_changed"] as const;
+
 function ActivityStatus({ item }: { item: Activity }) {
-  if (item.status === "success") return <Badge tone="good">Succeeded</Badge>;
+  if (item.status === "success") return <Badge tone="good">Completed</Badge>;
   if (item.status === "failed") return <Badge tone="danger">Failed</Badge>;
   if (item.status === "cancelled") return <Badge tone="warning">Cancelled</Badge>;
-  return <Badge tone="accent">{item.stage?.replaceAll("_", " ") ?? "In progress"}</Badge>;
+  if (item.stage === "inferencing") return <Badge tone="good">Running</Badge>;
+  if (item.stage === "queued") return <Badge tone="warning">Queued</Badge>;
+  return <Badge tone="accent">{item.stage?.replaceAll("_", " ") ?? "Received"}</Badge>;
 }
 
 export function ActivityTable({ rows, open }: { rows: Activity[]; open: (id: string) => void }) {
@@ -27,7 +31,7 @@ export function ActivityTable({ rows, open }: { rows: Activity[]; open: (id: str
 }
 
 export function RequestContent({ id }: { id: string }) {
-  const detail = useResource<Activity>(`admin/requests/${id}`, requestEvents);
+  const detail = useResource<Activity>(`admin/requests/${id}`, activeEvents);
   const item = detail.data;
   const fields = item ? [
     ["Request ID", item.request_id], ["Status", <ActivityStatus key="status" item={item} />],
@@ -57,7 +61,7 @@ export function RecentActivity() {
   const [activeOnly, setActiveOnly] = useState(false);
   const [detail, setDetail] = useState("");
   const query = new URLSearchParams({ limit: "50", ...(status ? { status } : {}), ...(model ? { model } : {}) });
-  const list = useResource<List<Activity>>(activeOnly ? "admin/requests/active" : `admin/activity?${query}`, activeOnly ? [...requestEvents, "request_started"] : requestEvents, 1400);
+  const list = useResource<List<Activity>>(activeOnly ? "admin/requests/active" : `admin/activity?${query}`, activeOnly ? activeEvents : requestEvents, activeOnly ? 0 : 1400);
   const rows = (list.data?.items ?? []).filter(item => (!activeOnly || !model || item.model === model) &&
     [item.request_id, item.key_id, item.key_label, item.model, modelName(item.model)].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
   return <section className="section activity" id="activity" aria-labelledby="activity-title">
@@ -67,7 +71,7 @@ export function RecentActivity() {
     </div></div>
     <div className="panel table-panel">
       <div className="table-toolbar"><label className="search"><Search size={16} /><input aria-label="Search loaded requests" placeholder="Search request or key…" value={search} onChange={event => setSearch(event.target.value)} /></label>
-        <select aria-label="Filter request status" disabled={activeOnly} value={activeOnly ? "" : status} onChange={event => setStatus(event.target.value)}><option value="">All statuses</option><option value="success">Succeeded</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select>
+        <select aria-label="Filter request status" disabled={activeOnly} value={activeOnly ? "" : status} onChange={event => setStatus(event.target.value)}><option value="">All statuses</option><option value="success">Completed</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select>
         <select aria-label="Filter request model" value={model} onChange={event => setModel(event.target.value)}><option value="">All models</option>{Object.entries(MODELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
       </div>
       <Feedback error={list.error} stale={!!list.data} retry={list.reload} />

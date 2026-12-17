@@ -1,5 +1,5 @@
 import "server-only";
-import { EVENTS } from "@/lib/contract";
+import { EVENTS, parseQueueCounts } from "@/lib/contract";
 import { privateHeaders, problem } from "./http";
 
 type Row = Record<string, unknown>;
@@ -36,7 +36,7 @@ const telemetry: View = value => {
     ...fields(value, "timestamp analytics_dropped"),
     host: hardware,
     health: fields(health, "api_running llama_reachable llama_healthy model_loaded inference_ready queue_available"),
-    queue: fields(queue, "active waiting capacity full"),
+    queue: fields(queue, "active running waiting capacity slots full"),
   };
 };
 
@@ -61,7 +61,7 @@ export function allowedRoute(method: string, path: string): Route | undefined {
   if (/^admin\/requests\/[0-9a-f]{32}$/.test(path)) return { query: "", view: activity };
   switch (path) {
     case "health": return { query: "", view: value => fields(value, "status") };
-    case "admin/status": return { query: "", view: value => fields(value, "status backend_available backend_reachable active_model inference_ready active_requests queued_requests queue_full") };
+    case "admin/status": return { query: "", view: value => fields(value, "status backend_available backend_reachable active_model inference_ready active_requests running_requests queued_requests inference_slots queue_full") };
     case "admin/telemetry": return { query: "", view: telemetry };
     case "admin/metrics/history": return { query: `limit ${dates}`, view: value => list(value, item => fields(item, `timestamp tokens_per_second ${hardwareReadings}`)) };
     case "admin/models": return {
@@ -109,6 +109,7 @@ export function liveResponse(response: Response) {
   const encoder = new TextEncoder();
   let pending = "";
   let event = "";
+  let queuePayload = "";
   const stream = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new TransformStream<string, Uint8Array>({
     transform(chunk, controller) {
       pending += chunk;
@@ -118,10 +119,15 @@ export function liveResponse(response: Response) {
       for (const raw of lines) {
         const line = raw.replace(/\r$/, "");
         if (line.startsWith("event:")) event = line.slice(6).trim();
+        if (event === "queue_changed" && line.startsWith("data:") && line.length <= 256) queuePayload = line.slice(5);
         if (line.startsWith(":")) controller.enqueue(encoder.encode(": heartbeat\n\n"));
         if (line === "") {
-          if (eventNames.has(event)) controller.enqueue(encoder.encode(`event: ${event}\ndata: {}\n\n`));
+          if (event === "queue_changed") {
+            const counts = parseQueueCounts(queuePayload);
+            if (counts) controller.enqueue(encoder.encode(`event: queue_changed\ndata: ${JSON.stringify(counts)}\n\n`));
+          } else if (eventNames.has(event)) controller.enqueue(encoder.encode(`event: ${event}\ndata: {}\n\n`));
           event = "";
+          queuePayload = "";
         }
       }
     },
