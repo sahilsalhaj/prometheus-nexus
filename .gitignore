@@ -1,8 +1,18 @@
+# Next.js builds and generated types
 .next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Dependencies and local output
 node_modules/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+
+# Environment files and local Vercel project metadata
 .env*
 !.env.example
-*.tsbuildinfo
-next-env.d.ts
 .vercel/
 

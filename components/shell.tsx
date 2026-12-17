@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, BookOpen, ChevronDown, ChevronsLeft, ChevronsRight, CircleHelp, Gauge, KeyRound, LogOut, Menu, RefreshCw, Terminal, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { Brand } from "@/components/brand";
 import { LiveProvider, TelemetryProvider, useLive, useTelemetry } from "@/components/live";
 import { PlaygroundCredentials } from "@/components/playground-credentials";
-import { message, response } from "@/lib/client";
+import { AmbientParticles } from "@/components/ambient-particles";
+import { message, response, serviceReadiness } from "@/lib/client";
 
 const menu = [
   { href: "/", label: "Overview", icon: Gauge },
@@ -16,6 +17,9 @@ const menu = [
   { href: "/playground", label: "Playground", icon: Terminal },
   { href: "/docs", label: "Docs", icon: BookOpen },
 ];
+
+const OverviewIntroContext = createContext({ introComplete: false, completeIntro: () => {} });
+export const useOverviewIntro = () => useContext(OverviewIntroContext);
 
 export function Shell({ children, expiry }: { children: ReactNode; expiry: number }) {
   useEffect(() => {
@@ -33,12 +37,14 @@ function Frame({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [introComplete, setIntroComplete] = useState(false);
+  const completeIntro = useCallback(() => setIntroComplete(true), []);
   const adminButton = useRef<HTMLButtonElement>(null);
   const [logoutError, setLogoutError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
   const { state, emit } = useLive();
   const telemetry = useTelemetry();
-  const ready = telemetry.data?.health.inference_ready && telemetry.data.health.queue_available;
+  const ready = Object.values(serviceReadiness(telemetry.data?.health)).every(value => value === true);
   const connection = telemetry.error ? "Unavailable" : !telemetry.data ? "Connecting" : ready ? "Operational" : "Degraded";
 
   useEffect(() => {
@@ -77,6 +83,7 @@ function Frame({ children }: { children: ReactNode }) {
     </aside>
 
     <div className="main-column">
+      <AmbientParticles />
       <header className="topbar">
         <div className="breadcrumb"><button type="button" className="icon-button mobile-toggle" aria-expanded={mobile} aria-controls="sidebar" aria-label="Open navigation" onClick={() => setMobile(!mobile)}><Menu size={20} /></button><span className="breadcrumb-root">Workspace</span><span className="breadcrumb-separator">/</span><strong>{page.label}</strong></div>
         <div className="top-actions">
@@ -93,7 +100,9 @@ function Frame({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
-        <AnimatePresence mode="wait" initial={false}><motion.div key={pathname} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .15 }}>{children}</motion.div></AnimatePresence>
+        <OverviewIntroContext.Provider value={{ introComplete, completeIntro }}>
+          <AnimatePresence mode="wait" initial={false}><motion.div key={pathname} initial={{ opacity: 0, y: 9 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .23, ease: [.22, 1, .36, 1] }}>{children}</motion.div></AnimatePresence>
+        </OverviewIntroContext.Provider>
       </main>
       <footer className="footer"><span>Prometheus AI Server</span><span title="Connection to the Prometheus event stream"><CircleHelp size={13} />{state === "live" ? "Live events connected" : state === "polling" ? "Polling fallback" : "Connecting to live events"}</span></footer>
     </div>

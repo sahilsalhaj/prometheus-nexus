@@ -3,9 +3,11 @@ export const defaultPrompt = "Explain what an inference API is in one sentence."
 
 export type PlaygroundConfig = { model: string; prompt: string; system: string; stream: boolean };
 
+const conciseInstruction = "Keep responses concise and directly answer the user's request. Avoid unnecessary elaboration or repetition.";
+
 export function playgroundRequest({ model, prompt, system, stream }: PlaygroundConfig) {
   const messages = [
-    ...(system.trim() ? [{ role: "system", content: system }] : []),
+    { role: "system", content: system.trim() ? `${system}\n\n${conciseInstruction}` : conciseInstruction },
     { role: "user", content: prompt },
   ];
   return { model, messages, stream, ...(stream ? { stream_options: { include_usage: true } } : {}) };
@@ -17,7 +19,7 @@ export function pythonExample(config: PlaygroundConfig) {
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="https://prometheus.tail01fcae.ts.net/v1",
+    base_url=os.environ["PROMETHEUS_BASE_URL"],
     api_key=os.environ["PROMETHEUS_API_KEY"],
 )
 

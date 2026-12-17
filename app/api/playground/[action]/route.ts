@@ -5,8 +5,6 @@ import { playgroundRequest, type PlaygroundConfig } from "@/lib/playground-examp
 
 export const maxDuration = 300;
 
-const conciseInstruction = "Keep responses concise and directly answer the user's request. Avoid unnecessary elaboration or repetition.";
-
 export async function POST(request: Request, { params }: { params: Promise<{ action: string }> }) {
   const expiry = await sessionExpiry();
   if (!expiry) return problem(401, "session_expired", "Your dashboard session has expired.");
@@ -29,8 +27,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
         return problem(422, "invalid_configuration", "Supply a model, a user prompt, a system prompt string, and a streaming setting.");
       }
       const { model, prompt, system, stream } = config;
-      const systemPrompt = system.trim() ? `${system}\n\n${conciseInstruction}` : conciseInstruction;
-      body = JSON.stringify(playgroundRequest({ model, prompt, system: systemPrompt, stream }));
+      body = JSON.stringify(playgroundRequest({ model, prompt, system, stream }));
       headers.set("Content-Type", "application/json");
     }
     const options: RequestInit = {

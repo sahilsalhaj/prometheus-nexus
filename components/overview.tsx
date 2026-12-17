@@ -1,113 +1,160 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, Boxes, CalendarDays, Clock3, Gauge, Layers3, Radio, Thermometer } from "lucide-react";
-import { bytes, modelName, number, unit, uptime } from "@/lib/client";
-import { MODELS, type Group, type Health, type List, type Metric, type Models, type Status, type Storage, type Usage } from "@/lib/contract";
+import { useEffect, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { Activity, BarChart3, Boxes, CalendarDays, Clock3, Cpu, Gauge, HardDrive, Layers3, MemoryStick, Network, Radio, Server, Thermometer, Timer, type LucideIcon } from "lucide-react";
+import { bytes, modelName, number, serviceReadiness, unit, uptime } from "@/lib/client";
+import { MODELS, type Group, type Health, type List, type Metric, type Models, type Status, type Storage, type Telemetry, type Usage } from "@/lib/contract";
 import { healthEvents, requestEvents, useLive, useResource, useTelemetry } from "./live";
 import { Empty, Feedback, Skeleton } from "./ui";
 import { RecentActivity } from "./activity";
 import { Chart } from "./chart";
+import { OverviewHero, useOverviewAnalysis } from "./overview-hero";
 
 const violet = "#a28aff";
 const blue = "#65bdff";
 const modelEvents = ["model_loading", "model_loaded", "model_unloaded", "health_changed", "poll"] as const;
 
-function MetricCard({ icon, label, value, detail }: { icon: ReactNode; label: string; value: string; detail: string }) {
-  return <div className="panel metric-card"><div className="metric-label"><span className="metric-icon">{icon}</span>{label}</div><strong>{value}</strong><small>{detail}</small></div>;
+function fraction(value?: number | null, max = 100) {
+  return value != null && Number.isFinite(value) && Number.isFinite(max) && max > 0 ? Math.max(0, Math.min(1, value / max)) : null;
 }
 
-function storageUsage(storage?: Storage | null) {
-  if (storage?.used_bytes == null) return "—";
-  return storage.total_bytes == null ? bytes(storage.used_bytes) : `${bytes(storage.used_bytes)} / ${bytes(storage.total_bytes)}`;
+function inferenceMemoryShare(host?: Telemetry["host"]) {
+  if (host?.inference_memory_percent != null && Number.isFinite(host.inference_memory_percent)) return host.inference_memory_percent;
+  const rss = host?.inference_rss_bytes;
+  const total = host?.ram?.total_bytes;
+  return rss != null && Number.isFinite(rss) && rss >= 0 && total != null && Number.isFinite(total) && total > 0 ? 100 * rss / total : null;
 }
 
-function Hardware({ history }: { history?: Metric[] }) {
+function tiltMetric(event: PointerEvent<HTMLDivElement>) {
+  if (event.pointerType !== "mouse" || !matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)").matches) return;
+  const { currentTarget: tile, clientX, clientY } = event;
+  const bounds = tile.getBoundingClientRect();
+  const x = (clientX - bounds.left) / bounds.width;
+  const y = (clientY - bounds.top) / bounds.height;
+  tile.style.setProperty("--tilt-x", `${(0.5 - y) * 9}deg`);
+  tile.style.setProperty("--tilt-y", `${(x - 0.5) * 9}deg`);
+  tile.style.setProperty("--light-x", `${x * 100}%`);
+  tile.style.setProperty("--light-y", `${y * 100}%`);
+}
+
+function MetricCard({ icon, label, value, detail, tone = "violet", level, levelMax, aside }: {
+  icon: ReactNode; label: string; value: string; detail: string; tone?: "violet" | "blue" | "mint" | "pink";
+  level?: number | null; levelMax?: number; aside?: ReactNode;
+}) {
+  const fill = fraction(level, levelMax);
+  return <div className="metric-tile" onPointerMove={tiltMetric} onPointerLeave={event => {
+    for (const property of ["--tilt-x", "--tilt-y", "--light-x", "--light-y"]) event.currentTarget.style.removeProperty(property);
+  }}>
+    <div className={`panel metric-card tone-${tone}`}>
+      {level !== undefined && <div className="metric-reservoir" aria-hidden="true">
+        <span className={`metric-water ${fill ? "has-water" : ""}`} style={{ "--level": `${(fill ?? 0) * 100}%` } as CSSProperties} />
+      </div>}
+      <div className="metric-top"><span className="metric-icon" aria-hidden="true">{icon}</span><span className="metric-label">{label}</span></div>
+      <div className="metric-reading"><strong>{value}</strong>{aside}</div>
+      <small>{detail}</small>
+    </div>
+  </div>;
+}
+
+function FluidBar({ label, value, max = 100 }: { label: string; value?: number | null; max?: number }) {
+  const fill = fraction(value, max);
+  if (fill == null) return <span className="fluid-bar" aria-hidden="true" />;
+  return <div className="fluid-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.max(0, Math.min(max, value ?? 0))}>
+    <span className="fluid-bar-fill" style={{ "--fill": `${fill * 100}%` } as CSSProperties} />
+  </div>;
+}
+
+function storagePercent(storage?: Storage | null) {
+  if (storage?.total_bytes === 0) return null;
+  if (typeof storage?.percent === "number" && Number.isFinite(storage.percent)) return storage.percent;
+  const total = storage?.total_bytes;
+  const used = storage?.used_bytes;
+  return total != null && total > 0 && used != null ? used / total * 100 : null;
+}
+
+function HardwareReading({ icon: Icon, label, value, detail, tone, progress }: {
+  icon: LucideIcon; label: string; value: string; detail: string; tone: string; progress?: number | null;
+}) {
+  return <div className={`hardware-reading ${tone}`}>
+    <div className="hardware-label"><span className="hardware-icon"><Icon size={17} aria-hidden="true" /></span><h4>{label}</h4>{progress != null && <span className="hardware-percent mono">{unit(progress, "%", 1)}</span>}</div>
+    <strong>{value}</strong>
+    {progress !== undefined && <FluidBar label={label} value={progress} />}
+    <p>{detail}</p>
+  </div>;
+}
+
+function Hardware() {
   const { data, pending, error, reload } = useTelemetry();
   const host = data?.host;
-  const recent = (history ?? []).slice(-28);
-  const cpu = host?.inference_cpu_saturation_percent;
-  const rss = host?.inference_rss_bytes;
-  const totalRam = host?.ram?.total_bytes;
-  const memoryShare = rss != null && totalRam != null && totalRam > 0 ? 100 * rss / totalRam : null;
-  const primary = [
-    { label: "Inference CPU", value: unit(cpu, "%", 1), progress: cpu, context: "Share of physical CPU capacity" },
-    { label: "Inference memory", value: bytes(rss), progress: memoryShare, context: memoryShare == null ? "RSS" : `RSS of ${bytes(totalRam)} system RAM` },
-  ];
-  const breakdown = [
-    host?.inference_pss_bytes == null ? null : `${bytes(host.inference_pss_bytes)} PSS`,
-    host?.inference_private_bytes == null ? null : `${bytes(host.inference_private_bytes)} private`,
-    host?.inference_shared_bytes == null ? null : `${bytes(host.inference_shared_bytes)} shared`,
-  ].filter(Boolean).join(" · ");
-  const readings = [
-    ["Host CPU", unit(host?.cpu_percent, "%", 1)],
-    ["Temperature / frequency", `${unit(host?.cpu_temperature_c, " °C", 1)} / ${unit(host?.cpu_frequency_mhz, " MHz")}`],
-    ["RAM available", bytes(host?.ram?.available_bytes)],
-    ["Host RAM used", storageUsage(host?.ram)],
-    ["Swap used", storageUsage(host?.swap)],
-    ["Disk used", storageUsage(host?.disk)],
-    ["Disk free", bytes(host?.disk?.free_bytes)],
-    ["Uptime", uptime(host?.uptime_seconds)],
-    ...(host?.inference_cpu_percent_raw == null ? [] : [["Raw process CPU", unit(host.inference_cpu_percent_raw, "%", 1)]]),
-    ...(rss === undefined && host?.llama_rss_bytes != null ? [["llama.cpp RSS", bytes(host.llama_rss_bytes)]] : []),
-    ...(breakdown ? [["Process memory breakdown", breakdown]] : []),
-  ];
+  const disk = host?.disk;
+  const swap = host?.swap;
+  const diskDetail = [disk?.free_bytes == null ? null : `${bytes(disk.free_bytes)} free`, disk?.total_bytes == null ? null : `${bytes(disk.total_bytes)} total`].filter(Boolean).join(" · ");
 
   return <section className="panel hardware" aria-labelledby="hardware-title">
-    <div className="panel-heading"><h3 id="hardware-title">Hardware utilization</h3></div>
+    <div className="panel-heading"><span className="section-icon"><Server size={17} /></span><h3 id="hardware-title">Hardware utilization</h3></div>
     <Feedback error={error} retry={reload} stale={!!data} />
-    {pending && !data ? <Skeleton className="skeleton-hardware" /> : <>
-      <div className="hardware-primary">
-        {primary.map(({ label, value, context, progress }) => <div className="hardware-stat" key={label}>
-          <h4>{label}</h4>
-          <strong className="mono">{value}</strong>
-          {progress == null ? <span className="hardware-track" aria-hidden="true" /> :
-            <progress aria-label={label} max={100} value={Math.max(0, Math.min(100, progress))} />}
-          <p>{value === "—" ? "Reading unavailable" : context}</p>
-        </div>)}
-      </div>
-      <dl className="hardware-readings">{readings.map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-      )}</dl>
-      <div className="hardware-history">
-        {([
-          ["Host CPU history", "cpu_percent"],
-          ["Inference CPU history", "inference_cpu_saturation_percent"],
-        ] as const).map(([label, field]) => recent.some(sample => sample[field] != null) && <div className="cpu-history" key={field}>
-          <span>{label}</span><div className="mini-bars" role="img" aria-label={label}>{recent.map(sample => {
-            const value = sample[field];
-            return <i title={`${new Date(sample.timestamp * 1000).toLocaleTimeString()} · ${unit(value, "%", 1)}`} key={sample.timestamp} style={{ height: `${value == null ? 0 : Math.max(3, value)}%` }} />;
-          })}</div>
-        </div>)}
-      </div>
-    </>}
+    {pending && !data ? <Skeleton className="skeleton-hardware" /> : <div className="hardware-grid">
+      <HardwareReading icon={HardDrive} label="Disk usage" tone="storage" value={disk?.used_bytes == null ? "—" : `${bytes(disk.used_bytes)} used`} progress={storagePercent(disk)} detail={diskDetail || "Capacity unavailable"} />
+      <HardwareReading icon={Layers3} label="Swap usage" tone="swap" value={swap?.total_bytes === 0 ? "Disabled" : swap?.used_bytes == null ? "—" : `${bytes(swap.used_bytes)} used`} progress={storagePercent(swap)} detail={swap?.total_bytes === 0 ? "No swap configured" : swap?.total_bytes == null ? "Capacity unavailable" : `${bytes(swap.total_bytes)} total`} />
+      <HardwareReading icon={Thermometer} label="Thermals" tone="thermal" value={unit(host?.cpu_temperature_c, " °C", 1)} detail={host?.cpu_frequency_mhz == null ? "Clock speed unavailable" : `${unit(host.cpu_frequency_mhz, " MHz")} clock speed`} />
+      <HardwareReading icon={Timer} label="Host uptime" tone="uptime" value={uptime(host?.uptime_seconds)} detail="Time since last boot" />
+    </div>}
   </section>;
 }
 
-function SystemStatus({ models }: { models: ReturnType<typeof useResource<Models>> }) {
-  const telemetry = useTelemetry();
+function useSystemChecks(telemetry: ReturnType<typeof useTelemetry>) {
   const fallback = useResource<Status>(telemetry.error ? "admin/status" : null, healthEvents);
   const gateway = useResource<Health>(telemetry.error ? "health" : null, ["poll"]);
   const health = telemetry.error ? undefined : telemetry.data?.health;
+  const readiness = serviceReadiness(health);
   const status = fallback.error || !telemetry.error ? undefined : fallback.data;
-  const gatewayUp = health?.api_running ?? (gateway.data && !gateway.error ? gateway.data.status === "ok" : undefined);
+  const gatewayUp = readiness.gateway ?? (gateway.data && !gateway.error ? gateway.data.status === "ok" : undefined);
   const routerReachable = health?.llama_reachable ?? status?.backend_reachable;
-  const routerHealthy = health?.llama_healthy ?? status?.backend_available;
-  const inferenceReady = health?.inference_ready ?? status?.inference_ready;
-  const queueAvailable = health?.queue_available ?? (status ? !status.queue_full : undefined);
+  const routerUp = readiness.router ?? (routerReachable === false ? false : status?.backend_available);
+  const inferenceReady = readiness.inference ?? status?.inference_ready;
+  const queueAvailable = readiness.queue ?? (typeof status?.queue_full === "boolean" ? !status.queue_full : undefined);
   const loading = telemetry.pending && !telemetry.data && !telemetry.error;
-  const checks = [
-    { label: "Gateway", state: gatewayUp ? "Online" : "Unavailable", value: gatewayUp },
-    { label: "Router", state: routerReachable === false ? "Unavailable" : routerHealthy ? "Online" : "Degraded", value: routerReachable === false ? false : routerHealthy },
-    { label: "Inference", state: inferenceReady ? "Ready" : "Not ready", value: inferenceReady },
-    { label: "Queue", state: queueAvailable ? "Available" : "Full", value: queueAvailable },
+  return [
+    { icon: Network, label: "Gateway", state: gatewayUp ? "Online" : "Offline", value: gatewayUp, pending: loading || gateway.pending },
+    { icon: Layers3, label: "Router", state: routerReachable === false ? "Unreachable" : routerUp ? "Online" : "Degraded", value: routerUp, pending: loading || fallback.pending },
+    { icon: Cpu, label: "Inference", state: inferenceReady ? "Ready" : "Not ready", value: inferenceReady, pending: loading || fallback.pending },
+    { icon: Boxes, label: "Queue", state: queueAvailable ? "Available" : "Full", value: queueAvailable, pending: loading || fallback.pending },
   ];
+}
+
+function SystemStatus({ models, checks, analysis }: {
+  models: ReturnType<typeof useResource<Models>>;
+  checks: ReturnType<typeof useSystemChecks>;
+  analysis: ReturnType<typeof useOverviewAnalysis>;
+}) {
+  const { analyzing, firstVisit, reducedMotion } = analysis;
+  const stagger = firstVisit && !reducedMotion;
+  const [revealed, setRevealed] = useState(1);
+  const checkCount = checks.length;
+
+  useEffect(() => {
+    if (analyzing) return;
+    if (!stagger) {
+      setRevealed(checkCount);
+      return;
+    }
+    const timers = Array.from({ length: checkCount - 1 }, (_, index) => window.setTimeout(() => {
+      setRevealed(current => Math.max(current, index + 2));
+    }, (index + 1) * 225));
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+  }, [analyzing, checkCount, stagger]);
 
   return <section className="panel system" aria-labelledby="system-title">
-    <div className="panel-heading"><h3 id="system-title">System health</h3></div>
-    <dl className="system-checks">{checks.map(({ label, state, value }) => <div key={label}>
-      <dt>{label}</dt><dd className={value === false ? "system-issue" : undefined}>{loading ? "Checking…" : value === undefined ? "Unavailable" : state}</dd>
-    </div>)}</dl>
+    <div className="panel-heading"><span className="section-icon"><Activity size={17} /></span><h3 id="system-title">System health</h3></div>
+    <dl className="system-checks">{checks.map(({ icon: Icon, label, state, value, pending }, index) => {
+      const verified = typeof value === "boolean";
+      const checking = analyzing || (stagger && index >= revealed) || (!verified && pending);
+      const tone = checking ? "system-pending" : value === true ? "system-ready" : value === false ? "system-issue" : "system-unverified";
+      return <div key={label} className={tone}>
+        <Icon className="system-check-icon" size={16} aria-hidden="true" /><dt>{label}</dt>
+        <dd><span className="status-dot" />{checking ? "Checking…" : verified ? state : "Unverified"}</dd>
+      </div>;
+    })}</dl>
     <div className="panel-heading model-heading"><h3>Model inventory</h3></div>
     <Feedback error={models.error} retry={models.reload} stale={!!models.data} />
     <ul className="model-list">{Object.entries(MODELS).map(([id, label]) => {
@@ -138,7 +185,7 @@ function Breakdown({ title, groups, kind }: { title: string; groups: ReturnType<
     <Feedback error={groups.error} retry={groups.reload} stale={!!groups.data} />
     {groups.pending && !groups.data ? <Skeleton className="skeleton-row" /> : top.length ? top.map(group => {
       const label = kind === "model" ? group.model ? modelName(group.model) : "Unassigned" : group.key_label || group.key_id || "Unassigned";
-      return <div className="rank-row" key={group.model ?? group.key_id ?? "unassigned"}><div><span title={label}>{label}</span><strong className="mono">{number(group.requests)} <small>req</small></strong></div><progress value={group.requests} max={max} aria-label={`${label} requests`} /></div>;
+      return <div className="rank-row" key={group.model ?? group.key_id ?? "unassigned"}><div className="rank-label"><span title={label}>{label}</span><strong className="mono">{number(group.requests)} <small>req</small></strong></div><FluidBar value={group.requests} max={max} label={`${label} requests`} /></div>;
     }) : !groups.error && <Empty>No recorded usage.</Empty>}
   </div>;
 }
@@ -190,29 +237,29 @@ function Analytics({ history }: { history?: Metric[] }) {
 
 export function Overview() {
   const telemetry = useTelemetry();
+  const analysis = useOverviewAnalysis(telemetry);
+  const checks = useSystemChecks(telemetry);
   const models = useResource<Models>("admin/models", modelEvents, 1000);
   const history = useResource<List<Metric>>("admin/metrics/history?limit=120", ["poll", "sample"], 1000);
   const { state } = useLive();
-  const healthy = !telemetry.error && telemetry.data?.health.inference_ready && telemetry.data?.health.queue_available;
-  const connection = telemetry.error ? "Backend unavailable" : !telemetry.data ? "Connecting to Prometheus" : healthy ? "All systems operational" : "Inference needs attention";
   const liveLabel = state === "live" ? "Live stream" : state === "polling" ? "Polling fallback" : "Connecting";
   const queue = telemetry.data?.queue;
-  return <div className="workspace">
-    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> MONITORING</div><h1>Overview</h1><p>Monitor your inference server in real time.</p></div><span className={`live-tag ${state === "live" ? "live" : ""}`} role="status"><Radio size={15} />{liveLabel}</span></div>
-    <div className={`health-banner ${healthy ? "healthy" : ""}`}>
-      <div className="banner-orbits" aria-hidden="true"><i /><i /><i /></div>
-      <span className="banner-icon"><Activity size={26} strokeWidth={1.8} /></span>
-      <div className="banner-copy"><span className="eyebrow">INFERENCE PLATFORM</span><h2>{connection}</h2><p>{telemetry.error ?? (healthy ? "The gateway and inference runtime are ready." : telemetry.data ? "Review gateway, router, and model status below." : "Waiting for the first telemetry update.")}</p></div>
-      <div className="banner-link">{telemetry.error ? <button type="button" className="button secondary" onClick={telemetry.reload}>Retry connection <ArrowUpRight size={15} /></button> : <a className="button secondary" href="#system-title">System health <ArrowDownRight size={15} /></a>}</div>
-    </div>
+  const host = telemetry.data?.host;
+  const cpuReading = host?.inference_cpu_saturation_percent;
+  const cpu = cpuReading != null && Number.isFinite(cpuReading) ? Math.max(2, cpuReading) : null;
+  const memoryShare = inferenceMemoryShare(host);
+  const memory = host?.inference_rss_bytes;
+  return <div className="workspace overview-workspace">
+    <div className="page-heading"><div><h1>Overview</h1><p>Monitor your inference server in real time.</p></div><span className={`live-tag ${state === "live" ? "live" : ""}`} role="status"><span className="live-signal" aria-hidden="true"><Radio size={15} /></span>{liveLabel}</span></div>
+    <OverviewHero telemetry={telemetry} analysis={analysis} operational={checks.every(check => check.value === true)} />
     <div className="metrics-grid" aria-label="Server at a glance">
-      <MetricCard icon={<Boxes size={17} />} label="Active model" value={modelName(models.data?.active_model)} detail={models.error ? "Last known state or unavailable" : models.data?.inference_ready ? "Ready for inference" : models.data ? "Inference pending" : "Waiting for model inventory"} />
-      <MetricCard icon={<Activity size={17} />} label="Active requests" value={number(queue?.active)} detail="Currently being processed" />
-      <MetricCard icon={<Layers3 size={17} />} label="Queued requests" value={number(queue?.waiting)} detail={queue ? `${number(queue.capacity)} queue capacity` : "Queue capacity unavailable"} />
-      <MetricCard icon={<Thermometer size={17} />} label="CPU utilization" value={unit(telemetry.data?.host.cpu_percent, "%", 1)} detail={telemetry.data?.host.cpu_temperature_c == null ? "Temperature unavailable" : `${unit(telemetry.data.host.cpu_temperature_c, " °C", 1)} CPU temperature`} />
+      <MetricCard icon={<Boxes size={19} />} label="Active model" value={modelName(models.data?.active_model)} detail={models.error ? "Last known state or unavailable" : models.data?.inference_ready ? "Ready for inference" : models.data ? "Inference pending" : "Waiting for model inventory"} />
+      <MetricCard icon={<Activity size={19} />} label="Requests" tone="blue" value={`${number(queue?.active)} active`} aside={<span className="metric-aside">{number(queue?.waiting)} queued</span>} level={queue?.waiting ?? null} levelMax={queue?.capacity ?? 0} detail={queue?.capacity == null ? "Queue capacity unavailable" : `Queue capacity · ${number(queue.capacity)}`} />
+      <MetricCard icon={<MemoryStick size={19} />} label="Inference memory" tone="mint" value={memory == null ? unit(memoryShare, "%", 1) : bytes(memory)} level={memoryShare} detail={memoryShare == null ? "Resident memory" : memory == null ? "Share of system RAM" : `${unit(memoryShare, "%", 1)} of system RAM`} />
+      <MetricCard icon={<Cpu size={19} />} label="CPU utilization" tone="pink" value={unit(cpu, "%", 1)} level={cpu ?? null} detail="Inference share of CPU capacity" />
     </div>
     <div className="section infra"><div className="section-head"><div><h2>Infrastructure</h2><p>Service readiness, model state, and host resources.</p></div></div>
-      <div className="infra-grid"><Hardware history={history.data?.items} /><SystemStatus models={models} /></div>
+      <div className="infra-grid"><Hardware /><SystemStatus models={models} checks={checks} analysis={analysis} /></div>
       <Feedback error={history.error} retry={history.reload} stale={!!history.data} />
       {!!telemetry.data?.analytics_dropped && <Feedback error={`Prometheus dropped ${number(telemetry.data.analytics_dropped)} analytics records. Usage and activity can be incomplete.`} />}
     </div>

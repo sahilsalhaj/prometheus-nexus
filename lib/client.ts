@@ -1,4 +1,13 @@
-import { MODELS, type ModelId } from "@/lib/contract";
+import { MODELS, type ModelId, type Telemetry } from "@/lib/contract";
+
+export function serviceReadiness(health?: Telemetry["health"]) {
+  return {
+    gateway: health?.api_running,
+    router: health?.llama_reachable === false ? false : health?.llama_healthy,
+    inference: health?.inference_ready,
+    queue: health?.queue_available,
+  };
+}
 
 export class ApiError extends Error {
   constructor(message: string, public code: string, public status: number, public retryAfter: number) { super(message); }

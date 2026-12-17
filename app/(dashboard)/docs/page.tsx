@@ -8,8 +8,8 @@ import { sessionExpiry } from "@/lib/server/session";
 export const metadata = { title: "Docs" };
 
 const parameters = [
-  ["messages", "Message[]", "Required", "1–256 messages. Roles include system, developer (mapped to system), user, assistant, and tool. Text or text parts only. Tool results must reference outstanding call IDs."],
-  ["model", "string", "gemma-4-e2b (HTTP)", "Use a model ID from GET /v1/models. Pass it explicitly with the SDK."],
+  ["messages", "Message[]", "Required", "1–256 messages. Roles include system, developer (mapped to system), user, assistant, and tool. Text or text parts only. Message names are unsupported. Tool results must reference outstanding call IDs."],
+  ["model", "string", "gemma-4-e2b (HTTP)", "Use a model ID from GET /v1/models, up to 128 characters. Pass it explicitly with the SDK."],
   ["temperature", "number", "Router default", "0–2"],
   ["top_p", "number", "Router default", "Greater than 0, up to 1"],
   ["top_k / min_p", "integer / number", "Router default", "top_k is 0–1000. min_p is 0–1."],
@@ -33,8 +33,8 @@ const errors = [
   ["400", "Invalid input, an unsupported option, or a token budget above the configured ceiling."],
   ["401 / 403", "Missing, invalid, or revoked credentials, or a key without inference permission."],
   ["404", "The selected model is unavailable or disabled."],
-  ["413 / 415", "Request body exceeds the configured limit or was sent without JSON content type."],
-  ["429", "The key exceeded its rate limit or the inference queue is full. Observe Retry-After when supplied."],
+  ["413 / 415", "The request is too large, uses a non-JSON content type, or has compressed content."],
+  ["429", "The key exceeded its rate limit, the inference queue is full, or queue admission timed out. Observe Retry-After when supplied."],
   ["502 / 503 / 504", "The router returned an invalid response, inference is unavailable, or the deadline expired."],
 ];
 
@@ -49,13 +49,13 @@ export default async function DocsPage() {
     <div className="page-heading"><div><h1>Docs</h1><p>Develop with the Prometheus Chat Completions API.</p></div></div>
     <div className="docs-layout">
       <nav className="docs-nav" aria-label="Documentation topics">
-        <a href="#getting-started">Getting started</a><a href="#authentication">Authentication</a>
+        <a href="#getting-started">SDK setup</a><a href="#authentication">Authentication</a>
         {basics.map(example => <a href={`#${example.id}`} key={example.id}>{example.label}</a>)}
         <a href="#advanced">Advanced examples</a>
         <a href="#models">Available models</a><a href="#parameters">API parameters</a><a href="#errors">Error responses</a>
       </nav>
       <div className="docs-content">
-        <section id="getting-started"><h2>Getting started</h2><p>Install the OpenAI Python SDK with <code>pip install openai</code> and put your inference key in <code>PROMETHEUS_API_KEY</code>. Choose a model in Playground to generate code for it.</p></section>
+        <section id="getting-started"><h2>SDK setup</h2><p>Install the OpenAI Python SDK with <code>python -m pip install -U openai</code>. Set <code>PROMETHEUS_BASE_URL</code> to the gateway URL ending in <code>/v1</code> and <code>PROMETHEUS_API_KEY</code> to your inference key. Choose a model in Playground to generate Python for that request.</p></section>
         <section id="authentication"><h2>Authentication</h2><p>Send <code>Authorization: Bearer &lt;inference-key&gt;</code>. The SDK sends this header when you pass <code>api_key</code>. Create an inference key in <Link href="/api-keys">API Keys</Link>.</p></section>
         {basics.map(({ id, label, stream }) => <section id={id} key={id}>
           <div className="docs-section-head"><h2>{label}</h2><Link className="button secondary" href={stream ? "/playground?stream=1" : "/playground"}>Try in Playground <ArrowUpRight size={14} /></Link></div>
@@ -63,7 +63,7 @@ export default async function DocsPage() {
             <p>Call <code>POST /v1/chat/completions</code>. The response contains a single choice and reports token usage where available.</p>}
           <PythonSnippet code={pythonExample({ model: defaultModel, prompt: defaultPrompt, system: "", stream })} />
         </section>)}
-        <section id="advanced"><h2>Advanced examples</h2><p>Run these scripts locally. Install the packages with <code>pip install -U langchain langchain-openai</code> and set <code>PROMETHEUS_BASE_URL</code> and <code>PROMETHEUS_API_KEY</code> as described above. Set <code>PROMETHEUS_MODEL</code> to select another available model.</p>
+        <section id="advanced"><h2>Advanced examples</h2><p>Install the packages with <code>python -m pip install -U langchain langchain-openai</code> and use the same gateway URL and inference key. Set <code>PROMETHEUS_MODEL</code> to select another available model. Tool examples require an enabled model and router template with tool support.</p>
           {advancedExamples.map(example => <section id={example.id} key={example.id}>
             <h3>{example.label}</h3><p>{example.description}</p>
             <PythonSnippet code={example.code} />

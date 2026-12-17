@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Eye, EyeOff, Play } from "lucide-react";
+import Link from "next/link";
+import { Activity, ArrowUpRight, Check, Eye, EyeOff, LoaderCircle, Play, SlidersHorizontal, Terminal } from "lucide-react";
 import { response } from "@/lib/client";
 import { completion, streamCompletion } from "@/lib/playground-client";
 import { defaultModel, defaultPrompt, pythonExample } from "@/lib/playground-examples";
@@ -24,6 +25,7 @@ export function Playground({ initialStream }: { initialStream: boolean }) {
   const [runError, setRunError] = useState("");
   const operation = useRef<AbortController | null>(null);
   const config = { model: credentials.model || defaultModel, prompt, system, stream };
+  const runStatus = busy ? output ? "Receiving response…" : "Waiting for inference…" : runError ? "Request failed" : output ? "Completed" : "";
   useEffect(() => () => operation.current?.abort(), []);
 
   async function validate() {
@@ -74,11 +76,11 @@ export function Playground({ initialStream }: { initialStream: boolean }) {
     }
   }
 
-  return <div className="workspace developer-workspace">
-    <div className="page-heading"><div><h1>Playground</h1><p>Configure an inference request and copy the matching Python code.</p></div></div>
+  return <div className="workspace developer-workspace playground-workspace">
+    <div className="page-heading"><div><h1>Playground</h1><p>Prototype Chat Completions calls, inspect model output, and replay requests with the Python SDK.</p></div><Link className="button secondary" href="/docs#getting-started">SDK setup <ArrowUpRight size={14} /></Link></div>
     <div className="playground-panels">
       <section className="panel playground-access" aria-labelledby="configuration-heading">
-        <div className="playground-panel-head"><h2 id="configuration-heading">Configuration</h2></div>
+        <div className="playground-panel-head"><h2 id="configuration-heading"><span className="section-icon"><SlidersHorizontal size={16} aria-hidden="true" /></span>Request composer</h2></div>
         <form className="playground-credentials" onSubmit={event => { event.preventDefault(); void run(); }}>
           <label htmlFor="playground-key">Inference API key</label>
           <div className="playground-key">
@@ -103,20 +105,27 @@ export function Playground({ initialStream }: { initialStream: boolean }) {
           <label htmlFor="playground-system">System prompt <small>Optional</small></label>
           <textarea id="playground-system" rows={2} value={system} onChange={event => setSystem(event.target.value)} placeholder="Assign a role or give instructions" />
           <label htmlFor="playground-prompt">User prompt</label>
-          <textarea id="playground-prompt" rows={3} value={prompt} onChange={event => setPrompt(event.target.value)} required />
+          <textarea id="playground-prompt" rows={4} value={prompt} onChange={event => setPrompt(event.target.value)} required />
           <div className="playground-run">
-            <label><input type="checkbox" role="switch" checked={stream} onChange={event => setStream(event.target.checked)} /> Streaming</label>
-            <button className="button primary" disabled={busy || checking || !credentials.model || !prompt.trim()}><Play size={15} />{busy ? "Running…" : "Run"}</button>
+            <label><input className="playground-switch" type="checkbox" role="switch" checked={stream} onChange={event => setStream(event.target.checked)} /> Streaming</label>
+            <button className="button primary" disabled={busy || checking || !credentials.model || !prompt.trim()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />}{busy ? "Running…" : "Run request"}</button>
           </div>
         </form>
       </section>
-      <PythonSnippet code={pythonExample(config)} />
+      <div className="playground-results">
+        <section className="panel playground-output" aria-labelledby="response-heading" aria-busy={busy}>
+          <div className="playground-panel-head"><h2 id="response-heading"><span className="section-icon"><Terminal size={17} aria-hidden="true" /></span>Response console</h2>
+            <span className={`playground-run-status ${busy ? "running" : runError ? "failed" : output ? "complete" : ""}`} role="status">{runStatus}</span>
+          </div>
+          <Feedback error={runError} />
+          {output ? <pre tabIndex={0}>{output}</pre> : !runError && <div className="playground-output-empty">
+            {busy ? <LoaderCircle className="spin" size={20} aria-hidden="true" /> : <Activity size={20} aria-hidden="true" />}
+            <p>{busy ? "Waiting for the first response…" : "Run a request to see the response here."}</p>
+          </div>}
+        </section>
+        <PythonSnippet code={pythonExample(config)} />
+      </div>
     </div>
-    <section className="panel playground-output" aria-label="API response" aria-busy={busy}>
-      <div className="playground-panel-head"><h2>API response</h2><span role="status">{busy ? output ? "Receiving response…" : "Waiting for inference…" : runError ? "Request failed" : output ? "Completed" : ""}</span></div>
-      <Feedback error={runError} />
-      {output ? <pre tabIndex={0}>{output}</pre> : !runError && <p className="playground-output-empty">{busy ? "Waiting for the first response…" : "Run a request to see the response here."}</p>}
-    </section>
   </div>;
 }
 
