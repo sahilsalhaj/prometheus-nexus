@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowUpRight, Check, Eye, EyeOff, LoaderCircle, Play, SlidersHorizontal, Terminal } from "lucide-react";
+import { Activity, ArrowUpRight, Check, LoaderCircle, Play, SlidersHorizontal, Terminal } from "lucide-react";
 import { response } from "@/lib/client";
 import { completion, streamCompletion } from "@/lib/playground-client";
 import { defaultModel, defaultPrompt, pythonExample } from "@/lib/playground-examples";
 import { usePlaygroundCredentials } from "./playground-credentials";
+import { PlaygroundEye } from "./playground-eye";
 import { PythonSnippet } from "./python-snippet";
 import { Feedback } from "./ui";
 
@@ -18,13 +19,16 @@ export function Playground({ initialStream }: { initialStream: boolean }) {
   const [system, setSystem] = useState("");
   const [stream, setStream] = useState(initialStream);
   const [showKey, setShowKey] = useState(false);
+  const [keyFocused, setKeyFocused] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [keyReaction, setKeyReaction] = useState<"verified" | "failed" | null>(null);
   const [keyError, setKeyError] = useState("");
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState("");
   const [runError, setRunError] = useState("");
   const operation = useRef<AbortController | null>(null);
   const config = { model: credentials.model || defaultModel, prompt, system, stream };
+  const eyeExpression = checking ? "checking" : keyFocused && !showKey ? "closed" : keyReaction ?? "open";
   const runStatus = busy ? output ? "Receiving response…" : "Waiting for inference…" : runError ? "Request failed" : output ? "Completed" : "";
   useEffect(() => () => operation.current?.abort(), []);
 
@@ -34,18 +38,26 @@ export function Playground({ initialStream }: { initialStream: boolean }) {
     const controller = new AbortController();
     operation.current = controller;
     setChecking(true);
+    setKeyReaction(null);
     setKeyError("");
     try {
-      const { data } = await response<{ data: { id: string }[] }>("/api/playground/models", {
+      const { data } = await response<{ data?: unknown }>("/api/playground/models", {
         method: "POST", headers: { Authorization: `Bearer ${key}` }, signal: controller.signal,
       });
       if (controller.signal.aborted) return;
+      if (!Array.isArray(data.data) || !data.data.every((item: unknown): item is { id: string } =>
+        !!item && typeof item === "object" && "id" in item && typeof item.id === "string" && !!item.id.trim()
+      )) {
+        throw new Error("Prometheus returned an invalid model list. Try again.");
+      }
       const models = data.data.map(item => item.id);
       setCredentials({ key, models, model: models.includes(credentials.model) ? credentials.model : models[0] ?? "" });
+      setKeyReaction("verified");
     } catch (error) {
       if (!controller.signal.aborted) {
         setCredentials({ key, models: null, model: "" });
         setKeyError(errorText(error));
+        setKeyReaction("failed");
       }
     } finally {
       operation.current = null;
@@ -85,16 +97,18 @@ export function Playground({ initialStream }: { initialStream: boolean }) {
           <label htmlFor="playground-key">Inference API key</label>
           <div className="playground-key">
             <input id="playground-key" type={showKey ? "text" : "password"} autoComplete="off" spellCheck={false} value={credentials.key}
+              onFocus={() => { setKeyFocused(true); setKeyReaction(null); }} onBlur={() => setKeyFocused(false)}
               disabled={busy || checking} onChange={event => {
                 setCredentials({ key: event.target.value, models: null, model: "" });
                 setKeyError("");
+                setKeyReaction(null);
               }} placeholder="Enter your inference key" />
-            <button className="icon-button" type="button" aria-label={showKey ? "Hide key" : "Show key"} onClick={() => setShowKey(!showKey)}>
-              {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+            <button className="icon-button" type="button" aria-controls="playground-key" aria-label={showKey ? "Hide key" : "Show key"} onClick={() => setShowKey(visible => !visible)}>
+              <PlaygroundEye expression={eyeExpression} />
             </button>
             <button type="button" className="button secondary" disabled={busy || checking || !credentials.key.trim()} onClick={validate}>{checking ? "Validating…" : "Validate key"}</button>
           </div>
-          {credentials.models && <p className="playground-verified" role="status"><Check size={14} />{credentials.models.length ? "Key validated" : "Key validated. No models available."}</p>}
+          {!checking && credentials.models && <p className="playground-verified" role="status"><Check size={14} />{credentials.models.length ? "Key validated" : "Key validated. No models available."}</p>}
           <Feedback error={keyError} />
           <label htmlFor="playground-model">Model</label>
           <select id="playground-model" value={credentials.model} disabled={busy || checking || !credentials.models?.length}

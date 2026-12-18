@@ -2,6 +2,25 @@
 
 import { useEffect, useRef } from "react";
 
+const colors = ["#c7b6ff", "#a8a7fa", "#cbcde8"];
+const linkRangeSquared = 82 ** 2;
+
+function glowSprite(color: string) {
+  const sprite = document.createElement("canvas");
+  sprite.width = sprite.height = 32;
+  const context = sprite.getContext("2d");
+  if (!context) return sprite;
+  const glow = context.createRadialGradient(16, 16, 0, 16, 16, 16);
+  glow.addColorStop(0, color);
+  glow.addColorStop(.25, `${color}ec`);
+  glow.addColorStop(.4, `${color}50`);
+  glow.addColorStop(.7, `${color}15`);
+  glow.addColorStop(1, `${color}00`);
+  context.fillStyle = glow;
+  context.fillRect(0, 0, 32, 32);
+  return sprite;
+}
+
 export function AmbientParticles() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -12,11 +31,12 @@ export function AmbientParticles() {
 
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
+    const glows = colors.map(glowSprite);
     const particles = Array.from({ length: 260 }, (_, index) => ({
       x: Math.random(), y: Math.random(), phase: Math.random() * Math.PI * 2,
-      size: .72 + Math.random() * .85, opacity: .14 + Math.random() * .21,
-      color: ["#c7b6ff", "#a8a7fa", "#cbcde8"][index % 3],
-      offsetX: 0, offsetY: 0,
+      glowRadius: 2.75 + Math.random() * 2.4, opacity: .22 + Math.random() * .26,
+      sprite: glows[index % glows.length],
+      offsetX: 0, offsetY: 0, screenX: 0, screenY: 0, hover: 0,
     }));
     const pointer = { x: -1000, y: -1000 };
     let width = 0;
@@ -53,11 +73,35 @@ export function AmbientParticles() {
         const push = 22 * influence / Math.max(distance, 14);
         particle.offsetX += (dx * push - particle.offsetX) * .18;
         particle.offsetY += (dy * push - particle.offsetY) * .18;
-        context.globalAlpha = particle.opacity * (.8 + .2 * Math.sin(time * .65 + particle.phase)) + influence * .16;
-        context.fillStyle = particle.color;
-        context.beginPath();
-        context.arc(x + particle.offsetX, y + particle.offsetY, particle.size, 0, Math.PI * 2);
-        context.fill();
+        particle.screenX = x + particle.offsetX;
+        particle.screenY = y + particle.offsetY;
+        particle.hover += (influence - particle.hover) * .22;
+      }
+
+      context.strokeStyle = "#b9a9ea";
+      context.lineWidth = .75;
+      for (let index = 0; index < count; index++) {
+        const from = particles[index];
+        for (let next = index + 1; next < count; next++) {
+          const to = particles[next];
+          const dx = from.screenX - to.screenX;
+          const dy = from.screenY - to.screenY;
+          const distanceSquared = dx * dx + dy * dy;
+          if (distanceSquared >= linkRangeSquared) continue;
+
+          const proximity = 1 - distanceSquared / linkRangeSquared;
+          context.globalAlpha = proximity * (.075 + .115 * Math.max(from.hover, to.hover));
+          context.beginPath();
+          context.moveTo(from.screenX, from.screenY);
+          context.lineTo(to.screenX, to.screenY);
+          context.stroke();
+        }
+      }
+
+      for (let index = 0; index < count; index++) {
+        const { screenX, screenY, glowRadius, phase, opacity, hover, sprite } = particles[index];
+        context.globalAlpha = opacity * (.84 + .16 * Math.sin(time * .65 + phase)) + hover * .14;
+        context.drawImage(sprite, screenX - glowRadius, screenY - glowRadius, glowRadius * 2, glowRadius * 2);
       }
     }
 
